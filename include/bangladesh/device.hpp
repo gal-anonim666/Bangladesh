@@ -22,10 +22,13 @@ namespace bangladesh {
 
         std::string gpuName() const;
 
-    private:
         struct Impl;
+
+    private:
         std::unique_ptr<Impl> impl;
         explicit Device(std::unique_ptr<Impl> impl);
+
+        friend Impl& getImpl(Device& device);
     };
 }
 

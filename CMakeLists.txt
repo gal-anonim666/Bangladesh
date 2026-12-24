@@ -14,15 +14,23 @@ if(NOT TARGET glm::glm AND DEFINED ENV{VULKAN_SDK} AND EXISTS "$ENV{VULKAN_SDK}/
 endif()
 
 add_library(bangladesh STATIC
+    include/bangladesh/bangladesh.hpp
+
     include/bangladesh/buffer.hpp
     include/bangladesh/compute.hpp
     include/bangladesh/device.hpp
     include/bangladesh/window.hpp
+    include/bangladesh/types.hpp
 
-    src/buffer.cpp 
-    src/compute.cpp 
+    src/buffer.cpp
+
+    src/compute.cpp
+
     src/device.cpp
+    src/device_internal.hpp
+
     src/window.cpp
+    src/window_internal.hpp
 )
 
 add_library(bangladesh::bangladesh ALIAS bangladesh)

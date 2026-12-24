@@ -1,10 +1,12 @@
 #include "bangladesh/device.hpp"
 
-#define VK_NO_PROTOTYPES
 #define VOLK_IMPLEMENTATION
-#include <Volk/volk.h>
 #define VMA_IMPLEMENTATION
-#include <vma/vk_mem_alloc.h>
+
+#include "device_internal.hpp"
+
+#define VK_NO_PROTOTYPES
+#include <Volk/volk.h>
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
@@ -16,221 +18,210 @@ typedef struct VmaAllocator_T* VmaAllocator;
 struct VmaAllocation_T;
 typedef struct VmaAllocation_T* VmaAllocation;
 
-struct bd::Device::Impl {
-    VkInstance instance = VK_NULL_HANDLE;
-    VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
-    VkDevice device = VK_NULL_HANDLE;
-    VmaAllocator allocator = nullptr;
-    uint32_t gfxQueueFamilyIdx = UINT32_MAX;
-    VkQueue gfxQueue = nullptr;
-    VmaAllocator vmaAllocator = nullptr;
+std::expected<void, std::string> bd::Device::Impl::createVulkanInstance(bool enableWindowing) {
 
-    bool sdlVideoInitialized = false;
-
-    std::string deviceName;
-
-    std::expected<void, std::string> createVulkanInstance(bool enableWindowing) {
-
-        if (volkInitialize() != VK_SUCCESS) {
-            return std::unexpected("Error initializing Volk");
-        }
-
-        VkApplicationInfo appInfo{
-            .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
-            .pApplicationName = "My First Triangle",
-            .apiVersion = VulkanVersion,
-        };
-
-        std::vector<const char*> requestedExtensions{
-            VK_EXT_DEBUG_UTILS_EXTENSION_NAME
-        };
-
-        if (enableWindowing) {
-            if (!sdlVideoInitialized) {
-                return std::unexpected("Brak zainicjowanego SDL");
-            }
-
-            uint32_t instExtCount = 0;
-            const char* const* extensions = SDL_Vulkan_GetInstanceExtensions(&instExtCount);
-            for (int i = 0; i < instExtCount; i++) {
-                requestedExtensions.push_back(extensions[i]);
-            }
-        }
-
-        std::vector<const char*> requestedLayers{
-            "VK_LAYER_KHRONOS_validation"
-        };
-
-        VkDebugUtilsMessengerCreateInfoEXT debugInfo{
-            .sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT,
-            .messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_VERBOSE_BIT_EXT |
-                VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT |
-                VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT,
-            .messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
-                VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT,
-            .pfnUserCallback = debugCallback
-        };
-
-        VkInstanceCreateInfo instCreateInfo{
-            .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
-            .pNext = &debugInfo,
-            .pApplicationInfo = &appInfo,
-            .enabledLayerCount = static_cast<uint32_t>(requestedLayers.size()),
-            .ppEnabledLayerNames = requestedLayers.data(),
-            .enabledExtensionCount = static_cast<uint32_t>(requestedExtensions.size()),
-            .ppEnabledExtensionNames = requestedExtensions.data()
-        };
-
-        if (vkCreateInstance(&instCreateInfo, nullptr, &instance) != VK_SUCCESS) {
-            return std::unexpected("Couldn't create a vulkan instance");
-        }
-
-        volkLoadInstance(instance);
-        return {};
+    if (volkInitialize() != VK_SUCCESS) {
+        return std::unexpected("Error initializing Volk");
     }
 
-    std::expected<void, std::string> findPhysicalDevice() {
+    VkApplicationInfo appInfo{
+        .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
+        .pApplicationName = "My First Triangle",
+        .apiVersion = VulkanVersion,
+    };
 
-        uint32_t physicalDeviceCount = 0;
-        vkEnumeratePhysicalDevices(instance, &physicalDeviceCount, nullptr);
-        std::vector<VkPhysicalDevice> physicalDevices(physicalDeviceCount);
-        vkEnumeratePhysicalDevices(instance, &physicalDeviceCount, physicalDevices.data());
+    std::vector<const char*> requestedExtensions{
+        VK_EXT_DEBUG_UTILS_EXTENSION_NAME
+    };
 
-        if (physicalDeviceCount) {
-            physicalDevice = physicalDevices[0];
-            for (auto& pDev : physicalDevices) {
-                VkPhysicalDeviceProperties props{};
-                vkGetPhysicalDeviceProperties(pDev, &props);
-                if (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) {
-                    physicalDevice = pDev;
-                    deviceName = props.deviceName;
-                    break;
-                }
+    if (enableWindowing) {
+        if (!sdlVideoInitialized) {
+            return std::unexpected("SDL not initialized");
+        }
+
+        uint32_t instExtCount = 0;
+        const char* const* extensions = SDL_Vulkan_GetInstanceExtensions(&instExtCount);
+        for (int i = 0; i < instExtCount; i++) {
+            requestedExtensions.push_back(extensions[i]);
+        }
+    }
+
+    std::vector<const char*> requestedLayers{
+        "VK_LAYER_KHRONOS_validation"
+    };
+
+    VkDebugUtilsMessengerCreateInfoEXT debugInfo{
+        .sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT,
+        .messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_VERBOSE_BIT_EXT |
+            VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT |
+            VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT,
+        .messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
+            VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT,
+        .pfnUserCallback = debugCallback
+    };
+
+    VkInstanceCreateInfo instCreateInfo{
+        .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
+        .pNext = &debugInfo,
+        .pApplicationInfo = &appInfo,
+        .enabledLayerCount = static_cast<uint32_t>(requestedLayers.size()),
+        .ppEnabledLayerNames = requestedLayers.data(),
+        .enabledExtensionCount = static_cast<uint32_t>(requestedExtensions.size()),
+        .ppEnabledExtensionNames = requestedExtensions.data()
+    };
+
+    if (vkCreateInstance(&instCreateInfo, nullptr, &instance) != VK_SUCCESS) {
+        return std::unexpected("Couldn't create a vulkan instance");
+    }
+
+    volkLoadInstance(instance);
+    return {};
+}
+
+std::expected<void, std::string> bd::Device::Impl::findPhysicalDevice() {
+
+    uint32_t physicalDeviceCount = 0;
+    vkEnumeratePhysicalDevices(instance, &physicalDeviceCount, nullptr);
+    std::vector<VkPhysicalDevice> physicalDevices(physicalDeviceCount);
+    vkEnumeratePhysicalDevices(instance, &physicalDeviceCount, physicalDevices.data());
+
+    if (physicalDeviceCount) {
+        physicalDevice = physicalDevices[0];
+        for (auto& pDev : physicalDevices) {
+            VkPhysicalDeviceProperties props{};
+            vkGetPhysicalDeviceProperties(pDev, &props);
+            if (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) {
+                physicalDevice = pDev;
+                deviceName = props.deviceName;
+                break;
             }
         }
-        if (!physicalDevice) {
-            return std::unexpected("Unable to find an appropriate physical device");
-        }
-
-        VkPhysicalDeviceProperties props{};
-        vkGetPhysicalDeviceProperties(physicalDevice, &props);
-        deviceName = props.deviceName;
-
-        return {};
+    }
+    if (!physicalDevice) {
+        return std::unexpected("Unable to find an appropriate physical device");
     }
 
-    std::expected<void, std::string> findGraphicsQueue() {
+    VkPhysicalDeviceProperties props{};
+    vkGetPhysicalDeviceProperties(physicalDevice, &props);
+    deviceName = props.deviceName;
 
-        uint32_t queueFamilyCount = 0;
-        vkGetPhysicalDeviceQueueFamilyProperties2(physicalDevice, &queueFamilyCount, nullptr);
-        std::vector<VkQueueFamilyProperties2> queueFamilyProperties(queueFamilyCount,
-            { .sType = VK_STRUCTURE_TYPE_QUEUE_FAMILY_PROPERTIES_2 });
-        vkGetPhysicalDeviceQueueFamilyProperties2(physicalDevice, &queueFamilyCount, queueFamilyProperties.data());
+    return {};
+}
 
-        for (int i = 0; i < queueFamilyProperties.size(); i++) {
+std::expected<void, std::string> bd::Device::Impl::findGraphicsQueue() {
 
-            const auto& props = queueFamilyProperties[i];
-            
-            constexpr VkQueueFlags required = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT;
-            if ((props.queueFamilyProperties.queueFlags & required) == required) {
-                if (!sdlVideoInitialized || SDL_Vulkan_GetPresentationSupport(instance, physicalDevice, i)) {
-                    gfxQueueFamilyIdx = i;
-                    return {};
-                }
+    uint32_t queueFamilyCount = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties2(physicalDevice, &queueFamilyCount, nullptr);
+    std::vector<VkQueueFamilyProperties2> queueFamilyProperties(queueFamilyCount,
+        { .sType = VK_STRUCTURE_TYPE_QUEUE_FAMILY_PROPERTIES_2 });
+    vkGetPhysicalDeviceQueueFamilyProperties2(physicalDevice, &queueFamilyCount, queueFamilyProperties.data());
+
+    for (int i = 0; i < queueFamilyProperties.size(); i++) {
+
+        const auto& props = queueFamilyProperties[i];
+
+        constexpr VkQueueFlags required = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT;
+        if ((props.queueFamilyProperties.queueFlags & required) == required) {
+            if (!sdlVideoInitialized || SDL_Vulkan_GetPresentationSupport(instance, physicalDevice, i)) {
+                gfxQueueFamilyIdx = i;
+                return {};
             }
         }
-        return std::unexpected("Unable to find a copatible graphics queue");
+    }
+    return std::unexpected("Unable to find a copatible graphics queue");
+}
+
+std::expected<void, std::string> bd::Device::Impl::createDevice() {
+
+    VkPhysicalDeviceVulkan13Features supportedFeatures13{ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, .pNext = nullptr };
+    VkPhysicalDeviceVulkan12Features supportedFeatures12{ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, .pNext = &supportedFeatures13 };
+    VkPhysicalDeviceFeatures2 supportedFeatures{ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &supportedFeatures12 };
+    vkGetPhysicalDeviceFeatures2(physicalDevice, &supportedFeatures);
+
+    if (!supportedFeatures13.dynamicRendering || !supportedFeatures13.synchronization2 ||
+        !supportedFeatures12.timelineSemaphore || !supportedFeatures12.bufferDeviceAddress)
+    {
+        return std::unexpected("Physical device doesn't meet the feature requirements");
     }
 
-    std::expected<void, std::string> createDevice() {
+    VkPhysicalDeviceVulkan13Features features13
+    {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
+        .pNext = nullptr,
+        .synchronization2 = VK_TRUE,
+        .dynamicRendering = VK_TRUE,
+    };
+    VkPhysicalDeviceVulkan12Features features12
+    {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
+        .pNext = &features13,
+        .timelineSemaphore = VK_TRUE,
+        .bufferDeviceAddress = VK_TRUE,
+    };
+    VkPhysicalDeviceFeatures2 features{ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &features12 };
 
-        VkPhysicalDeviceVulkan13Features supportedFeatures13{ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, .pNext = nullptr };
-        VkPhysicalDeviceVulkan12Features supportedFeatures12{ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, .pNext = &supportedFeatures13 };
-        VkPhysicalDeviceFeatures2 supportedFeatures{ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &supportedFeatures12 };
-        vkGetPhysicalDeviceFeatures2(physicalDevice, &supportedFeatures);
+    std::vector<float> queuePriorities{ 1.0f };
+    VkDeviceQueueCreateInfo gfxQueueInfo{
+        .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+        .queueFamilyIndex = gfxQueueFamilyIdx,
+        .queueCount = 1,
+        .pQueuePriorities = queuePriorities.data()
+    };
 
-        if (!supportedFeatures13.dynamicRendering || !supportedFeatures13.synchronization2 ||
-            !supportedFeatures12.timelineSemaphore || !supportedFeatures12.bufferDeviceAddress)
-        {
-            return std::unexpected("Physical device doesn't meet the feature requirements");
-        }
+    std::vector<const char*> deviceExtensions{};
+    if (sdlVideoInitialized) {
+        deviceExtensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+    }
+    VkDeviceCreateInfo devCreateInfo
+    {
+        .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+        .pNext = &features,
+        .queueCreateInfoCount = 1,
+        .pQueueCreateInfos = &gfxQueueInfo,
+        .enabledExtensionCount = static_cast<uint32_t>(deviceExtensions.size()),
+        .ppEnabledExtensionNames = deviceExtensions.data(),
+        .pEnabledFeatures = nullptr // features struct chain is set in pNext
+    };
 
-        VkPhysicalDeviceVulkan13Features features13
-        {
-            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
-            .pNext = nullptr,
-            .synchronization2 = VK_TRUE,
-            .dynamicRendering = VK_TRUE,
-        };
-        VkPhysicalDeviceVulkan12Features features12
-        {
-            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
-            .pNext = &features13,
-            .timelineSemaphore = VK_TRUE,
-            .bufferDeviceAddress = VK_TRUE,
-        };
-        VkPhysicalDeviceFeatures2 features{ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &features12 };
-
-        std::vector<float> queuePriorities{ 1.0f };
-        VkDeviceQueueCreateInfo gfxQueueInfo{
-            .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
-            .queueFamilyIndex = gfxQueueFamilyIdx,
-            .queueCount = 1,
-            .pQueuePriorities = queuePriorities.data()
-        };
-
-        std::vector<const char*> deviceExtensions{};
-        if (sdlVideoInitialized) {
-            deviceExtensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
-        }
-        VkDeviceCreateInfo devCreateInfo
-        {
-            .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
-            .pNext = &features,
-            .queueCreateInfoCount = 1,
-            .pQueueCreateInfos = &gfxQueueInfo,
-            .enabledExtensionCount = static_cast<uint32_t>(deviceExtensions.size()),
-            .ppEnabledExtensionNames = deviceExtensions.data(),
-            .pEnabledFeatures = nullptr // features struct chain is set in pNext
-        };
-
-        if (vkCreateDevice(physicalDevice, &devCreateInfo, nullptr, &device) != VK_SUCCESS)
-        {
-            return std::unexpected("Couldn't create the logical GPU device");
-        }
-
-        vkGetDeviceQueue(device, gfxQueueFamilyIdx, 0, &gfxQueue);
-        if (!gfxQueue)
-        {
-            return std::unexpected("Couldn't get the graphics queue");
-        }
-        return {};
+    if (vkCreateDevice(physicalDevice, &devCreateInfo, nullptr, &device) != VK_SUCCESS)
+    {
+        return std::unexpected("Couldn't create the logical GPU device");
     }
 
-    std::expected<void, std::string> initializeVMA() {
-
-        VmaVulkanFunctions vmaFuncInfo{};
-        VmaAllocatorCreateInfo vmaAllocInfo
-        {
-            .flags = VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT,
-            .physicalDevice = physicalDevice,
-            .device = device,
-            .pVulkanFunctions = &vmaFuncInfo,
-            .instance = instance,
-            .vulkanApiVersion = VulkanVersion
-        };
-
-        vmaImportVulkanFunctionsFromVolk(&vmaAllocInfo, &vmaFuncInfo);
-
-        if (vmaCreateAllocator(&vmaAllocInfo, &vmaAllocator) != VK_SUCCESS)
-        {
-            return std::unexpected("Unable to create Vulkan Memory Allocator");
-        }
-        return {};
+    vkGetDeviceQueue(device, gfxQueueFamilyIdx, 0, &gfxQueue);
+    if (!gfxQueue)
+    {
+        return std::unexpected("Couldn't get the graphics queue");
     }
+    return {};
+}
 
-    ~Impl() {
-        // tu sprz¹tasz VMA, VkDevice, VkInstance...
+std::expected<void, std::string> bd::Device::Impl::initializeVMA() {
+
+    VmaVulkanFunctions vmaFuncInfo{};
+    VmaAllocatorCreateInfo vmaAllocInfo
+    {
+        .flags = VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT,
+        .physicalDevice = physicalDevice,
+        .device = device,
+        .pVulkanFunctions = &vmaFuncInfo,
+        .instance = instance,
+        .vulkanApiVersion = VulkanVersion
+    };
+
+    vmaImportVulkanFunctionsFromVolk(&vmaAllocInfo, &vmaFuncInfo);
+
+    if (vmaCreateAllocator(&vmaAllocInfo, &vmaAllocator) != VK_SUCCESS)
+    {
+        return std::unexpected("Unable to create Vulkan Memory Allocator");
+    }
+    return {};
+}
+
+bd::Device::Impl::~Impl() {
+
+    if (device) { 
+        vkDeviceWaitIdle(device); 
 
         if (vmaAllocator) {
             vmaDestroyAllocator(vmaAllocator);
@@ -239,43 +230,43 @@ struct bd::Device::Impl {
 
         vkDestroyDevice(device, nullptr);
         device = nullptr;
-
-        if (instance) {
-            vkDestroyInstance(instance, nullptr);
-            instance = nullptr;
-        }
-        volkFinalize();
-
-        if (sdlVideoInitialized) {
-            SDL_Vulkan_UnloadLibrary();
-            SDL_QuitSubSystem(SDL_INIT_VIDEO);
-        }
     }
 
-private:
-    constexpr static uint32_t VulkanVersion{ VK_API_VERSION_1_3 };
-
-    static VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(
-        VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
-        VkDebugUtilsMessageTypeFlagsEXT messageType,
-        const VkDebugUtilsMessengerCallbackDataEXT* pCallbackData,
-        void* pUserData) {
-
-        if (messageSeverity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) {
-            std::cerr << "Validations Layer: " << pCallbackData->pMessage << std::endl;
-        }
-
-        return VK_FALSE;
+    if (instance) {
+        vkDestroyInstance(instance, nullptr);
+        instance = nullptr;
     }
-};
+    volkFinalize();
+
+    if (sdlVideoInitialized) {
+        SDL_Vulkan_UnloadLibrary();
+        SDL_QuitSubSystem(SDL_INIT_VIDEO);
+    }
+}
+
+VKAPI_ATTR VkBool32 VKAPI_CALL bd::Device::Impl::debugCallback(
+    VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
+    VkDebugUtilsMessageTypeFlagsEXT messageType,
+    const VkDebugUtilsMessengerCallbackDataEXT* pCallbackData,
+    void* pUserData) {
+
+    if (messageSeverity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) {
+        std::cerr << "Validations Layer: " << pCallbackData->pMessage << std::endl;
+    }
+
+    return VK_FALSE;
+}
 
 std::expected<bd::Device, std::string> bd::Device::create(const DeviceDesc& desc) {
 
     auto impl = std::make_unique<Impl>();
 
     if (desc.enableWindowing) { 
-        SDL_InitSubSystem(SDL_INIT_VIDEO);
+        if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) {
+            return std::unexpected("Couldn't initialized SDL video subsystem");
+        }
         if (!SDL_Vulkan_LoadLibrary(nullptr)) {
+            SDL_QuitSubSystem(SDL_INIT_VIDEO);
             return std::unexpected("Couldn't load Vulkan library in SDL3");
         }
         impl->sdlVideoInitialized = true; 
