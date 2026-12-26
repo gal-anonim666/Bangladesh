@@ -1,6 +1,7 @@
 #include "bangladesh/bangladesh.hpp"
 
 #include <iostream>
+#include <cmath>
 
 int main() {
 
@@ -18,8 +19,16 @@ int main() {
         return 1;
     }
 
+    auto image = bd::Image::create(*device, {});
+    if (!image) {
+        std::cerr << "nie udało się stworzyć obrazu: " << image.error() << "\n";
+        return 1;
+    }
+
+    image->clear(bd::Colors::bd_Green);
+
     while (window->pollEvents()) {
-        window->clear(bd::Color::fromRGBA(0, 106, 78));
+        window->present(*image);
     }
 
     return 0;

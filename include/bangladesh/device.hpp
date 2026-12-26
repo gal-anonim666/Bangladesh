@@ -14,16 +14,15 @@ namespace bangladesh {
         static std::expected<Device, std::string> create(const DeviceDesc& desc = {});
         ~Device();
 
+        std::string gpuName() const;
+
         //Move-only
         Device(Device&&) noexcept;
         Device& operator=(Device&&) noexcept;
         Device(const Device&) = delete;
         Device& operator=(const Device&) = delete;
 
-        std::string gpuName() const;
-
         struct Impl;
-
     private:
         std::unique_ptr<Impl> impl;
         explicit Device(std::unique_ptr<Impl> impl);

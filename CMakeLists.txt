@@ -21,6 +21,7 @@ add_library(bangladesh STATIC
     include/bangladesh/device.hpp
     include/bangladesh/window.hpp
     include/bangladesh/types.hpp
+    include/bangladesh/image.hpp
 
     src/buffer.cpp
 
@@ -31,6 +32,11 @@ add_library(bangladesh STATIC
 
     src/window.cpp
     src/window_internal.hpp
+
+    src/image.cpp 
+    src/image_internal.hpp
+
+    src/vk_utils.hpp
 )
 
 add_library(bangladesh::bangladesh ALIAS bangladesh)

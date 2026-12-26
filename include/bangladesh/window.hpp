@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "device.hpp"
+#include "image.hpp"
 #include "types.hpp"
 
 namespace bangladesh {
@@ -21,19 +22,20 @@ namespace bangladesh {
 		static std::expected<Window, std::string> create(bd::Device& device, const WindowDesc& desc = {});
 		~Window();
 
+		bool pollEvents();
+		void clear(const Color& color = {});
+		void present(Image& image, Filter filter = Filter::Nearest);
+
+		uint32_t width() const;
+		uint32_t height() const;
+
 		Window(Window&&) noexcept;
 		Window& operator=(Window&&) noexcept;
 		Window(const Window&) = delete;
 		Window& operator=(const Window&) = delete;
 
-		bool pollEvents();
-		void clear(const Color& color = {});
-
-		uint32_t width() const;
-		uint32_t height() const;
-
-	private:
 		struct Impl;
+	private:
 		std::unique_ptr<Impl> impl;
 		explicit Window(std::unique_ptr<Impl> impl);
 	};

@@ -6,6 +6,7 @@
 
 #include <vector>
 #include <array>
+#include <functional>
 
 struct FrameResources
 {
@@ -50,6 +51,11 @@ struct bd::Window::Impl {
 
 	VkSemaphore timelineSemaphore = nullptr;
 	std::array<FrameResources, MaxFramesInFlight> frameResources;
+
+	void submitFrame(
+		const std::function<void(VkCommandBuffer cmd, uint32_t imageIndex)>& recordCommands,
+		VkPipelineStageFlags2 waitStage = VK_PIPELINE_STAGE_2_TRANSFER_BIT
+	);
 
 	void destroySwapchain();
 	~Impl();

@@ -18,6 +18,84 @@ typedef struct VmaAllocator_T* VmaAllocator;
 struct VmaAllocation_T;
 typedef struct VmaAllocation_T* VmaAllocation;
 
+
+std::expected<bd::Device, std::string> bd::Device::create(const DeviceDesc& desc) {
+
+    auto impl = std::make_unique<Impl>();
+
+    if (desc.enableWindowing) { 
+        if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) {
+            return std::unexpected("Couldn't initialized SDL video subsystem");
+        }
+        if (!SDL_Vulkan_LoadLibrary(nullptr)) {
+            SDL_QuitSubSystem(SDL_INIT_VIDEO);
+            return std::unexpected("Couldn't load Vulkan library in SDL3");
+        }
+        impl->sdlVideoInitialized = true; 
+    }
+
+    if (auto res = impl->createVulkanInstance(desc.enableWindowing); !res) {
+        return std::unexpected(res.error());
+    }
+    if (auto res = impl->findPhysicalDevice(); !res) {
+        return std::unexpected(res.error());
+    }
+    if (auto res = impl->findGraphicsQueue(); !res) {
+        return std::unexpected(res.error());
+    }
+    if (auto res = impl->createDevice(); !res) {
+        return std::unexpected(res.error());
+    }
+    if (auto res = impl->createImmediateContext(); !res) {
+        return std::unexpected(res.error());
+    }
+    if (auto res = impl->initializeVMA(); !res) {
+        return std::unexpected(res.error());
+    }
+
+    return Device(std::move(impl));
+}
+
+bd::Device::Device(std::unique_ptr<Impl> impl) : impl(std::move(impl)) {}
+
+std::string bd::Device::gpuName() const { return impl->deviceName; }
+
+void bd::Device::Impl::immediateSubmit(const std::function<void(VkCommandBuffer cmd)>& recordCommands) {
+
+    vkResetCommandPool(device, immCommandPool, 0);
+
+    VkCommandBufferBeginInfo cmdBeginInfo
+    {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT
+    };
+    vkBeginCommandBuffer(immCommandBuffer, &cmdBeginInfo);
+
+    recordCommands(immCommandBuffer);
+
+    vkEndCommandBuffer(immCommandBuffer);
+
+    VkCommandBufferSubmitInfo cmdSubmitInfo
+    {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO,
+        .commandBuffer = immCommandBuffer,
+    };
+    VkSubmitInfo2 submitInfo
+    {
+        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
+        .waitSemaphoreInfoCount = 0,
+        .commandBufferInfoCount = 1,
+        .pCommandBufferInfos = &cmdSubmitInfo,
+        .signalSemaphoreInfoCount = 0,
+    };
+    vkQueueSubmit2(gfxQueue, 1, &submitInfo, immFence);
+
+    vkWaitForFences(device, 1, &immFence, VK_TRUE, UINT64_MAX);
+
+    vkResetFences(device, 1, &immFence);
+}
+
+
 std::expected<void, std::string> bd::Device::Impl::createVulkanInstance(bool enableWindowing) {
 
     if (volkInitialize() != VK_SUCCESS) {
@@ -196,6 +274,43 @@ std::expected<void, std::string> bd::Device::Impl::createDevice() {
     return {};
 }
 
+std::expected<void, std::string> bd::Device::Impl::createImmediateContext() { 
+
+    VkCommandPoolCreateInfo poolInfo
+    {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+        .queueFamilyIndex = gfxQueueFamilyIdx
+    };
+    if (vkCreateCommandPool(device, &poolInfo, nullptr, &immCommandPool) != VK_SUCCESS)
+    {
+        return std::unexpected("Unable to create command buffer pool");
+    }
+
+    // create the command buffer for this frame
+    VkCommandBufferAllocateInfo cmdAllocInfo
+    {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+        .commandPool = immCommandPool,
+        .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+        .commandBufferCount = 1,
+    };
+    if (vkAllocateCommandBuffers(device, &cmdAllocInfo, &immCommandBuffer) != VK_SUCCESS)
+    {
+        return std::unexpected("Unable to allocate command buffer");
+    }
+
+    VkFenceCreateInfo info{ 
+        .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
+        .flags = 0
+    };
+    if (vkCreateFence(device, &info, nullptr, &immFence) != VK_SUCCESS) {
+
+        return std::unexpected("Unable to create fence");
+    }
+
+    return {}; 
+}
+
 std::expected<void, std::string> bd::Device::Impl::initializeVMA() {
 
     VmaVulkanFunctions vmaFuncInfo{};
@@ -220,8 +335,18 @@ std::expected<void, std::string> bd::Device::Impl::initializeVMA() {
 
 bd::Device::Impl::~Impl() {
 
-    if (device) { 
-        vkDeviceWaitIdle(device); 
+    if (device) {
+        vkDeviceWaitIdle(device);
+
+        if (immFence) {
+            vkDestroyFence(device, immFence, nullptr);
+            immFence = VK_NULL_HANDLE;
+        }
+
+        if (immCommandPool) {
+            vkDestroyCommandPool(device, immCommandPool, nullptr);
+            immCommandPool = VK_NULL_HANDLE;
+        }
 
         if (vmaAllocator) {
             vmaDestroyAllocator(vmaAllocator);
@@ -257,43 +382,6 @@ VKAPI_ATTR VkBool32 VKAPI_CALL bd::Device::Impl::debugCallback(
     return VK_FALSE;
 }
 
-std::expected<bd::Device, std::string> bd::Device::create(const DeviceDesc& desc) {
-
-    auto impl = std::make_unique<Impl>();
-
-    if (desc.enableWindowing) { 
-        if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) {
-            return std::unexpected("Couldn't initialized SDL video subsystem");
-        }
-        if (!SDL_Vulkan_LoadLibrary(nullptr)) {
-            SDL_QuitSubSystem(SDL_INIT_VIDEO);
-            return std::unexpected("Couldn't load Vulkan library in SDL3");
-        }
-        impl->sdlVideoInitialized = true; 
-    }
-
-    if (auto res = impl->createVulkanInstance(desc.enableWindowing); !res) {
-        return std::unexpected(res.error());
-    }
-    if (auto res = impl->findPhysicalDevice(); !res) {
-        return std::unexpected(res.error());
-    }
-    if (auto res = impl->findGraphicsQueue(); !res) {
-        return std::unexpected(res.error());
-    }
-    if (auto res = impl->createDevice(); !res) {
-        return std::unexpected(res.error());
-    }
-    if (auto res = impl->initializeVMA(); !res) {
-        return std::unexpected(res.error());
-    }
-
-    return Device(std::move(impl));
-}
-
-bd::Device::Device(std::unique_ptr<Impl> impl) : impl(std::move(impl)) {}
-
-std::string bd::Device::gpuName() const { return impl->deviceName; }
 
 bd::Device::~Device() = default;
 bd::Device::Device(Device&&) noexcept = default;

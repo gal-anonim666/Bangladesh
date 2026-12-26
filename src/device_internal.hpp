@@ -6,6 +6,8 @@
 #include <Volk/volk.h>
 #include <vma/vk_mem_alloc.h>
 
+#include <functional>
+
 struct bd::Device::Impl {
     VkInstance instance = VK_NULL_HANDLE;
     VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
@@ -16,17 +18,20 @@ struct bd::Device::Impl {
 
     bool sdlVideoInitialized = false;
 
+    VkCommandPool immCommandPool = VK_NULL_HANDLE;
+    VkCommandBuffer immCommandBuffer = VK_NULL_HANDLE;
+    VkFence immFence = VK_NULL_HANDLE;
+
     std::string deviceName;
+
+    void immediateSubmit(const std::function<void(VkCommandBuffer cmd)>& recordCommands);
 
     std::expected<void, std::string> createVulkanInstance(bool enableWindowing);
     std::expected<void, std::string> findPhysicalDevice();
     std::expected<void, std::string> findGraphicsQueue();
     std::expected<void, std::string> createDevice();
+    std::expected<void, std::string> createImmediateContext();
     std::expected<void, std::string> initializeVMA();
-
-    ~Impl();
-
-private:
     constexpr static uint32_t VulkanVersion{ VK_API_VERSION_1_3 };
 
     static VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(
@@ -34,6 +39,8 @@ private:
         VkDebugUtilsMessageTypeFlagsEXT messageType,
         const VkDebugUtilsMessengerCallbackDataEXT* pCallbackData,
         void* pUserData);
+
+    ~Impl();
 };
 
 namespace bangladesh {

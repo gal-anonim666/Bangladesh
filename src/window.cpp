@@ -2,10 +2,133 @@
 
 #include "window_internal.hpp"
 #include "device_internal.hpp"
+#include "image_internal.hpp"
+#include "vk_utils.hpp"
 
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <array>
+
+std::expected<bd::Window, std::string> bd::Window::create(bd::Device& device, const WindowDesc& desc) {
+    auto impl = std::make_unique<Impl>();
+    impl->deviceImpl = &bd::getImpl(device);
+
+    if (!impl->deviceImpl->sdlVideoInitialized) {
+        return std::unexpected("Device without enabled windowing");
+    }
+
+    SDL_WindowFlags flags;
+    if (desc.resizeable) {
+        flags = SDL_WINDOW_VULKAN |
+            SDL_WINDOW_RESIZABLE;
+    }
+    else {
+        flags = SDL_WINDOW_VULKAN;
+    }
+    impl->window = SDL_CreateWindow(desc.name, desc.width, desc.height, flags);
+    if (!impl->window) return std::unexpected("Couldn't create SDL window");
+
+    impl->width = desc.width;
+    impl->height = desc.height;
+
+    if (auto res = impl->createSurface(); !res) {
+        return std::unexpected(res.error());
+    }
+    if (auto res = impl->createSwapchain(); !res) {
+        return std::unexpected(res.error());
+    }
+    if (auto res = impl->createSyncResources(); !res) {
+        return std::unexpected(res.error());
+    }
+    if (auto res = impl->createCommandBuffers(); !res) {
+        return std::unexpected(res.error());
+    }
+
+    return Window(std::move(impl));
+}
+
+bd::Window::Window(std::unique_ptr<Impl> impl) : impl(std::move(impl)) {}
+
+
+bool bd::Window::pollEvents() {
+
+    SDL_Event event{ 0 };
+    while (SDL_PollEvent(&event)) {
+        if (event.type == SDL_EVENT_QUIT) {
+            impl->shouldClose = true;
+        }
+        else if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
+            event.window.windowID == SDL_GetWindowID(impl->window)) {
+            impl->shouldClose = true;
+        }
+        else if (event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED &&
+            event.window.windowID == SDL_GetWindowID(impl->window)) {
+            impl->width = event.window.data1;
+            impl->height = event.window.data2;
+            impl->requireSwapchainRecreate = true;
+        }
+    }
+    return !impl->shouldClose;
+}
+
+void bd::Window::clear(const Color& color) {
+
+    impl->submitFrame([&](VkCommandBuffer cmd, uint32_t imageIndex) {
+
+        VkImageMemoryBarrier2 barrier = bd::transitionImage(cmd, impl->swapchainImages[imageIndex], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+
+        VkClearColorValue clearColor{ .float32 = { color.r, color.g, color.b, color.a } };
+        vkCmdClearColorImage(
+            cmd,
+            impl->swapchainImages[imageIndex],
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            &clearColor,
+            1,
+            &barrier.subresourceRange
+        );
+
+        bd::transitionImage(cmd, impl->swapchainImages[imageIndex], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+    });
+}
+
+void bd::Window::present(Image& image, Filter filter) {
+
+    impl->submitFrame([&](VkCommandBuffer cmd, uint32_t imageIndex) {
+
+        Image::Impl& img = bd::getImpl(image);
+
+        std::array<VkImageMemoryBarrier2, 2> barriers = {
+            bd::makeImageBarrier(img.image, img.currentLayout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL),
+            bd::makeImageBarrier(impl->swapchainImages[imageIndex], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
+        };
+        bd::applyImageBarriers(cmd, barriers);
+        img.currentLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+
+        VkImageBlit region{};
+        region.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+        region.srcOffsets[0] = { 0, 0, 0 };
+        region.srcOffsets[1] = { static_cast<int32_t>(img.width), static_cast<int32_t>(img.height), 1 };
+
+        region.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+        region.dstOffsets[0] = { 0, 0, 0 };
+        region.dstOffsets[1] = { static_cast<int32_t>(impl->swapchainWidth), static_cast<int32_t>(impl->swapchainHeight), 1 };
+
+        vkCmdBlitImage(
+            cmd,
+            img.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            impl->swapchainImages[imageIndex], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            1, &region,
+            bd::toVkFilter(filter)
+        );
+
+        bd::transitionImage(cmd, impl->swapchainImages[imageIndex], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+    });
+}
+
+uint32_t bd::Window::width() const { return impl->width; }
+uint32_t bd::Window::height() const { return impl->height; }
+
 
 std::expected<void, std::string> bd::Window::Impl::createSurface() {
 
@@ -228,6 +351,127 @@ std::expected<void, std::string> bd::Window::Impl::createCommandBuffers() {
     return {};
 }
 
+void bd::Window::Impl::submitFrame(
+    const std::function<void(VkCommandBuffer cmd, uint32_t imageIndex)>& recordCommands,
+    VkPipelineStageFlags2 waitStage
+) {
+
+    if (width == 0 || height == 0) return;
+
+    if (requireSwapchainRecreate)
+    {
+        vkDeviceWaitIdle(deviceImpl->device);
+        destroySwapchain();
+        if (!createSwapchain())
+        {
+            return;
+        }
+        requireSwapchainRecreate = false;
+    }
+
+    const uint32_t frameResIndex = frameIndex % MaxFramesInFlight;
+    const uint64_t signalValue = nextSignalValue;
+    const uint64_t waitValue = signalValue - MaxFramesInFlight;
+
+    VkSemaphoreWaitInfo waitInfo
+    {
+        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO,
+        .semaphoreCount = 1,
+        .pSemaphores = &timelineSemaphore,
+        .pValues = &waitValue
+    };
+    vkWaitSemaphores(deviceImpl->device, &waitInfo, UINT64_MAX);
+
+    FrameResources& res = frameResources[frameResIndex];
+    vkResetCommandPool(deviceImpl->device, res.commandPool, 0);
+
+    VkSemaphore imageAcquireSemaphore = frameResources[frameResIndex].imageAcquiredSemaphore;
+
+    uint32_t imageIndex = 0;
+    VkResult acquireResult = vkAcquireNextImageKHR(deviceImpl->device, swapchain, UINT64_MAX, imageAcquireSemaphore, VK_NULL_HANDLE, &imageIndex);
+
+    if (acquireResult == VK_ERROR_OUT_OF_DATE_KHR)
+    {
+        requireSwapchainRecreate = true;
+        return;
+    }
+    else if (acquireResult == VK_SUBOPTIMAL_KHR)
+    {
+        // can render this frame, recreate next time around
+        requireSwapchainRecreate = true;
+    }
+
+    ++frameIndex;
+    ++nextSignalValue;
+
+    VkCommandBufferBeginInfo cmdBeginInfo
+    {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT
+    };
+    vkBeginCommandBuffer(res.commandBuffer, &cmdBeginInfo);
+
+    recordCommands(res.commandBuffer, imageIndex);
+
+    vkEndCommandBuffer(res.commandBuffer);
+
+    // ensure swapchain image is actually vailable to start color output
+    VkSemaphoreSubmitInfo imageAcquireWaitInfo
+    {
+        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
+        .semaphore = imageAcquireSemaphore,
+        .stageMask = waitStage // wait before drawing to image
+    };
+    // signal that the image can be presented
+    std::vector<VkSemaphoreSubmitInfo> semaphoreSignals
+    {
+        { // render work completion signal
+            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
+            .semaphore = renderCompleteSemaphores[imageIndex],
+            .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT
+        },
+        { // entire frame is completed (timeline)
+            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
+            .semaphore = timelineSemaphore,
+            .value = signalValue,
+            .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT
+        }
+    };
+    VkCommandBufferSubmitInfo cmdSubmitInfo
+    {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO,
+        .commandBuffer = res.commandBuffer,
+    };
+    VkSubmitInfo2 submitInfo
+    {
+        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
+        .waitSemaphoreInfoCount = 1,
+        .pWaitSemaphoreInfos = &imageAcquireWaitInfo, // ensure the image is ready
+        .commandBufferInfoCount = 1,
+        .pCommandBufferInfos = &cmdSubmitInfo,
+        .signalSemaphoreInfoCount = static_cast<uint32_t>(semaphoreSignals.size()),
+        .pSignalSemaphoreInfos = semaphoreSignals.data()
+    };
+    vkQueueSubmit2(deviceImpl->gfxQueue, 1, &submitInfo, VK_NULL_HANDLE);
+
+    // present the image
+    VkPresentInfoKHR presentInfo{
+        .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+        .waitSemaphoreCount = 1,
+        .pWaitSemaphores = &renderCompleteSemaphores[imageIndex], // render work completed semaphore
+        .swapchainCount = 1,
+        .pSwapchains = &swapchain,
+        .pImageIndices = &imageIndex,
+        .pResults = nullptr
+    };
+
+    VkResult presentResult = vkQueuePresentKHR(deviceImpl->gfxQueue, &presentInfo);
+    if (presentResult == VK_ERROR_OUT_OF_DATE_KHR || presentResult == VK_SUBOPTIMAL_KHR)
+    {
+        requireSwapchainRecreate = true;
+    }
+}
+
 void bd::Window::Impl::destroySwapchain()
 {
     for (VkImageView swapchainImgView : swapchainImageViews)
@@ -296,237 +540,6 @@ bd::Window::Impl::~Impl() {
     if (window) SDL_DestroyWindow(window);
 }
 
-std::expected<bd::Window, std::string> bd::Window::create(bd::Device& device, const WindowDesc& desc) {
-    auto impl = std::make_unique<Impl>();
-    impl->deviceImpl = &bd::getImpl(device);
-
-    if (!impl->deviceImpl->sdlVideoInitialized) {
-        return std::unexpected("Device without enabled windowing");
-    }
-
-    SDL_WindowFlags flags;
-    if (desc.resizeable) {
-        flags = SDL_WINDOW_VULKAN |
-            SDL_WINDOW_RESIZABLE;
-    }
-    else {
-        flags = SDL_WINDOW_VULKAN;
-    }
-    impl->window = SDL_CreateWindow(desc.name, desc.width, desc.height, flags);
-    if (!impl->window) return std::unexpected("Couldn't create SDL window");
-
-    impl->width = desc.width;
-    impl->height = desc.height;
-
-    if (auto res = impl->createSurface(); !res) {
-        return std::unexpected(res.error());
-    }
-    if (auto res = impl->createSwapchain(); !res) {
-        return std::unexpected(res.error());
-    }
-    if (auto res = impl->createSyncResources(); !res) {
-        return std::unexpected(res.error());
-    }
-    if (auto res = impl->createCommandBuffers(); !res) {
-        return std::unexpected(res.error());
-    }
-
-    return Window(std::move(impl));
-}
-
-bd::Window::Window(std::unique_ptr<Impl> impl) : impl(std::move(impl)) {}
-
-bool bd::Window::pollEvents() {
-
-    SDL_Event event{ 0 };
-    while (SDL_PollEvent(&event)) {
-        if (event.type == SDL_EVENT_QUIT) {
-            impl->shouldClose = true;
-        }
-        else if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
-            event.window.windowID == SDL_GetWindowID(impl->window)) {
-            impl->shouldClose = true;
-        }
-        else if (event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED &&
-            event.window.windowID == SDL_GetWindowID(impl->window)) {
-            impl->width = event.window.data1;
-            impl->height = event.window.data2;
-            impl->requireSwapchainRecreate = true;
-        }
-    }
-    return !impl->shouldClose;
-}
-
-void bd::Window::clear(const Color& color) {
-
-    if (impl->width == 0 || impl->height == 0) return;
-
-    if (impl->requireSwapchainRecreate)
-    {
-        vkDeviceWaitIdle(impl->deviceImpl->device);
-        impl->destroySwapchain();
-        if (!impl->createSwapchain())
-        {
-            return;
-        }
-        impl->requireSwapchainRecreate = false;
-    }
-
-    const uint32_t frameResIndex = impl->frameIndex % impl->MaxFramesInFlight;
-    const uint64_t signalValue = impl->nextSignalValue;
-    const uint64_t waitValue = signalValue - impl->MaxFramesInFlight;
-
-    VkSemaphoreWaitInfo waitInfo
-    {
-        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO,
-        .semaphoreCount = 1,
-        .pSemaphores = &impl->timelineSemaphore,
-        .pValues = &waitValue
-    };
-    vkWaitSemaphores(impl->deviceImpl->device, &waitInfo, UINT64_MAX);
-
-    FrameResources& res = impl->frameResources[frameResIndex];
-    vkResetCommandPool(impl->deviceImpl->device, res.commandPool, 0);
-
-    VkSemaphore imageAcquireSemaphore = impl->frameResources[frameResIndex].imageAcquiredSemaphore;
-
-    uint32_t imageIndex = 0;
-    VkResult acquireResult = vkAcquireNextImageKHR(impl->deviceImpl->device, impl->swapchain, UINT64_MAX, imageAcquireSemaphore, VK_NULL_HANDLE, &imageIndex);
-
-    if (acquireResult == VK_ERROR_OUT_OF_DATE_KHR)
-    {
-        impl->requireSwapchainRecreate = true;
-        return;
-    }
-    else if (acquireResult == VK_SUBOPTIMAL_KHR)
-    {
-        // can render this frame, recreate next time around
-        impl->requireSwapchainRecreate = true;
-    }
-
-    ++impl->frameIndex;
-    ++impl->nextSignalValue;
-
-    VkCommandBufferBeginInfo cmdBeginInfo
-    {
-        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT
-    };
-    vkBeginCommandBuffer(res.commandBuffer, &cmdBeginInfo);
-
-    VkImageMemoryBarrier2 barrierToClear{
-        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-        .srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT, // spięte z czekaniem na imageAcquireSemaphore!
-        .srcAccessMask = 0,
-        .dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-        .dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
-        .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-        .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-        .image = impl->swapchainImages[imageIndex],
-        .subresourceRange = {
-            .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-            .baseMipLevel = 0, .levelCount = 1,
-            .baseArrayLayer = 0, .layerCount = 1,
-        }
-    };
-    VkDependencyInfo depInfo
-    {
-        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-        .imageMemoryBarrierCount = 1,
-        .pImageMemoryBarriers = &barrierToClear
-    };
-    vkCmdPipelineBarrier2(res.commandBuffer, &depInfo);
-
-    VkClearColorValue clearColor{ .float32 = { color.r, color.g, color.b, color.a } };
-    vkCmdClearColorImage(
-        res.commandBuffer,
-        impl->swapchainImages[imageIndex],
-        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-        &clearColor,
-        1,
-        &barrierToClear.subresourceRange
-    );
-
-    VkImageMemoryBarrier2 barrierToPresent{
-    .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-    .srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-    .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT, // wypycha zapis z cache przed prezentacją
-    .dstStageMask = VK_PIPELINE_STAGE_2_NONE,
-    .dstAccessMask = 0,
-    .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-    .newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-    .image = impl->swapchainImages[imageIndex],
-    .subresourceRange = barrierToClear.subresourceRange
-    };
-    VkDependencyInfo presentDepInfo
-    {
-        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-        .imageMemoryBarrierCount = 1,
-        .pImageMemoryBarriers = &barrierToPresent
-    };
-    vkCmdPipelineBarrier2(res.commandBuffer, &presentDepInfo);
-
-    vkEndCommandBuffer(res.commandBuffer);
-
-    // ensure swapchain image is actually vailable to start color output
-    VkSemaphoreSubmitInfo imageAcquireWaitInfo
-    {
-        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
-        .semaphore = imageAcquireSemaphore,
-        .stageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT // wait before drawing to image
-    };
-    // signal that the image can be presented
-    std::vector<VkSemaphoreSubmitInfo> semaphoreSignals
-    {
-        { // render work completion signal
-            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
-            .semaphore = impl->renderCompleteSemaphores[imageIndex],
-            .stageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT
-        },
-        { // entire frame is completed (timeline)
-            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
-            .semaphore = impl->timelineSemaphore,
-            .value = signalValue,
-            .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT
-        }
-    };
-    VkCommandBufferSubmitInfo cmdSubmitInfo
-    {
-        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO,
-        .commandBuffer = res.commandBuffer,
-    };
-    VkSubmitInfo2 submitInfo
-    {
-        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
-        .waitSemaphoreInfoCount = 1,
-        .pWaitSemaphoreInfos = &imageAcquireWaitInfo, // ensure the image is ready
-        .commandBufferInfoCount = 1,
-        .pCommandBufferInfos = &cmdSubmitInfo,
-        .signalSemaphoreInfoCount = static_cast<uint32_t>(semaphoreSignals.size()),
-        .pSignalSemaphoreInfos = semaphoreSignals.data()
-    };
-    vkQueueSubmit2(impl->deviceImpl->gfxQueue, 1, &submitInfo, VK_NULL_HANDLE);
-
-    // present the image
-    VkPresentInfoKHR presentInfo{
-        .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
-        .waitSemaphoreCount = 1,
-        .pWaitSemaphores = &impl->renderCompleteSemaphores[imageIndex], // render work completed semaphore
-        .swapchainCount = 1,
-        .pSwapchains = &impl->swapchain,
-        .pImageIndices = &imageIndex,
-        .pResults = nullptr
-    };
-
-    VkResult presentResult = vkQueuePresentKHR(impl->deviceImpl->gfxQueue, &presentInfo);
-    if (presentResult == VK_ERROR_OUT_OF_DATE_KHR || presentResult == VK_SUBOPTIMAL_KHR)
-    {
-        impl->requireSwapchainRecreate = true;
-    }
-}
-
-uint32_t bd::Window::width() const { return impl->width; }
-uint32_t bd::Window::height() const { return impl->height; }
 
 bd::Window::~Window() = default;
 bd::Window::Window(Window&&) noexcept = default;
