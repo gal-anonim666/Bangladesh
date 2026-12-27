@@ -2,6 +2,7 @@
 
 #include <iostream>
 #include <cmath>
+#include <chrono>
 
 int main() {
 
@@ -25,9 +26,19 @@ int main() {
         return 1;
     }
 
-    image->clear(bd::Colors::bd_Green);
+    auto compute = bd::ComputePipeline::create(*device, { .shaderPath = "shaders/test.comp" });
+    if (!compute) {
+        std::cerr << "nie udało się stworzyć compute pipeline: " << compute.error() << "\n";
+        return 1;
+    }
+
+    auto start = std::chrono::steady_clock::now();
 
     while (window->pollEvents()) {
+        uint32_t gx = ((*image).width() + 15) / 16;
+        uint32_t gy = ((*image).height() + 15) / 16;
+        float time = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
+        compute->dispatch(*image, gx, gy, time);
         window->present(*image);
     }
 

@@ -32,9 +32,7 @@ namespace bangladesh {
 			uint8_t b = (uint8_t)((hex % 0x10000) / 0x100);
 			uint8_t g = (uint8_t)((hex % 0x1000000) / 0x10000);
 			uint8_t r = (uint8_t)(hex / 0x1000000);
-			Color c = { r, g, b, a };
-			if (srgb) { return fromSRGB(c); }
-			return c;
+			return fromRGBA(r, g, b, a, srgb);
 		}
 
 		static constexpr Color lerp(Color c0, Color c1, float t) {
