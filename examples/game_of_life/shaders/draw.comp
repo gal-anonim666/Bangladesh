@@ -1,0 +1,20 @@
+#version 460
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(rgba8, set = 0, binding = 0) uniform writeonly image2D img;
+layout(push_constant) uniform Params { vec2 mousePosNormal; int draw; };
+
+void main() {
+    ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(img);
+    if (pos.x >= size.x || pos.y >= size.y) return;
+
+    ivec2 mousePos = ivec2(mousePosNormal * vec2(size));
+    if (pos == mousePos) {
+        if (draw == 1) {
+            imageStore(img, pos, vec4(1.0, 1.0, 1.0, 1.0));
+        }
+        else {
+            imageStore(img, pos, vec4(0.0, 0.0, 0.0, 1.0));
+        }
+    }
+}
