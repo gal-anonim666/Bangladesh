@@ -192,6 +192,7 @@ void bd::Window::present(Image& image, Filter filter) {
 
 uint32_t bd::Window::width() const { return impl->width; }
 uint32_t bd::Window::height() const { return impl->height; }
+void bd::Window::setTitle(const std::string& title) { SDL_SetWindowTitle(impl->window, title.c_str()); }
 
 bd::Vec2 bd::Window::mousePos() const { return impl->mousePos; }
 bd::Vec2 bd::Window::mousePosNormalized() const {

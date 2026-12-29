@@ -28,6 +28,7 @@ namespace bangladesh {
 
 		uint32_t width() const;
 		uint32_t height() const;
+		void setTitle(const std::string& title);
 
 		Vec2 mousePos() const;
 		Vec2 mousePosNormalized() const;
