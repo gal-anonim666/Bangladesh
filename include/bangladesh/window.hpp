@@ -29,6 +29,12 @@ namespace bangladesh {
 		uint32_t width() const;
 		uint32_t height() const;
 
+		Vec2 mousePos() const;
+		Vec2 mousePosNormalized() const;
+		bool isMouseDown(MouseButton button) const;
+		bool isKeyDown(Key key) const;
+		bool isKeyPressed(Key key) const;
+
 		Window(Window&&) noexcept;
 		Window& operator=(Window&&) noexcept;
 		Window(const Window&) = delete;

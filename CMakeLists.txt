@@ -59,6 +59,7 @@ target_link_libraries(bangladesh PRIVATE
 option(BANGLADESH_BUILD_EXAMPLES "Build example programs" ${PROJECT_IS_TOP_LEVEL})
 
 if (BANGLADESH_BUILD_EXAMPLES)
+
     add_executable(triangle examples/triangle/main.cpp)
     target_link_libraries(triangle PRIVATE bangladesh::bangladesh)
     if(WIN32)
@@ -73,5 +74,21 @@ if (BANGLADESH_BUILD_EXAMPLES)
         COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_CURRENT_SOURCE_DIR}/examples/triangle/shaders"
             "$<TARGET_FILE_DIR:triangle>/shaders"
+    )
+
+    add_executable(game_of_life examples/game_of_life/main.cpp)
+    target_link_libraries(game_of_life PRIVATE bangladesh::bangladesh)
+    if(WIN32)
+        add_custom_command(TARGET game_of_life POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                $<TARGET_RUNTIME_DLLS:game_of_life>
+                $<TARGET_FILE_DIR:game_of_life>
+            COMMAND_EXPAND_LISTS
+        )
+    endif()
+    add_custom_command(TARGET game_of_life POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}/examples/game_of_life/shaders"
+            "$<TARGET_FILE_DIR:game_of_life>/shaders"
     )
 endif()

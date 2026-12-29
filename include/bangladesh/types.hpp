@@ -13,11 +13,11 @@ namespace bangladesh {
 
 
 		static Color fromSRGB(Color c) {
-			return { 
+			return {
 				.r = std::pow(c.r, 2.2f),
 				.g = std::pow(c.g, 2.2f),
 				.b = std::pow(c.b, 2.2f),
-				.a = std::pow(c.a, 2.2f)
+				.a = c.a
 			};
 		}
 
@@ -53,12 +53,53 @@ namespace bangladesh {
 		inline constexpr Color Blue{ 0.0f, 0.0f, 1.0f, 1.0f };
 		inline constexpr Color Magenta{ 1.0f, 0.0f, 1.0f, 1.0f };
 		inline constexpr Color Cyan{ 0.0f, 1.0f, 1.0f, 1.0f };
-		inline constexpr Color Yellow{ 1.0f, 0.0f, 1.0f, 1.0f };
+		inline constexpr Color Yellow{ 1.0f, 1.0f, 0.0f, 1.0f };
 		//0,103,71
 		inline constexpr Color bd_Green{ 0.0f, 0.179f, 0.079f };
 		//218, 41, 28
 		inline constexpr Color bd_Red{ 0.933f, 0.024f, 0.01f };
 	}
+
+	struct Vec2 { 
+		float x = 0.0f; 
+		float y = 0.0f;
+
+		void scale(float factor) { 
+			x *= factor;
+			y *= factor;
+		}
+
+		void normalize() {
+			float len = std::sqrt(x * x + y * y);
+			if (len > 0.0f) scale(1.0f / len);
+		}
+	};
+
+	inline Vec2 scaled(Vec2 v, float factor) {
+		v.scale(factor);
+		return v;
+	}
+
+	inline Vec2 normalized(Vec2 v) {
+		v.normalize();
+		return v;
+	}
+
+	enum class MouseButton { 
+		Left, 
+		Right, 
+		Middle
+	};
+
+	enum class Key { 
+		Space, 
+		Escape, 
+		Up,
+		Down,
+		Left,
+		Right,
+		Count
+	};
 
 	enum class ImageFormat {
 		RGBA8,

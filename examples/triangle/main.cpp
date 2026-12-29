@@ -26,7 +26,7 @@ int main() {
         return 1;
     }
 
-    auto compute = bd::ComputePipeline::create(*device, { .shaderPath = "shaders/test.comp" });
+    auto compute = bd::ComputePipeline::create(*device, { .shaderPath = "shaders/test.comp", .pushConstantSize = sizeof(float) });
     if (!compute) {
         std::cerr << "nie udało się stworzyć compute pipeline: " << compute.error() << "\n";
         return 1;

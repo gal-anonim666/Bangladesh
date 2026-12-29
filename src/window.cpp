@@ -1,4 +1,5 @@
 #include "bangladesh/window.hpp"
+#include "bangladesh/types.hpp"
 
 #include "window_internal.hpp"
 #include "device_internal.hpp"
@@ -9,6 +10,39 @@
 
 #include <algorithm>
 #include <array>
+#include <optional>
+
+static std::optional<bd::Key> fromSdlKey(SDL_Keycode keyCode) {
+    switch (keyCode) {
+    case SDLK_SPACE: 
+        return bd::Key::Space; 
+    case SDLK_ESCAPE:
+        return bd::Key::Escape;
+    case SDLK_UP:
+        return bd::Key::Up; 
+    case SDLK_DOWN:
+        return bd::Key::Down; 
+    case SDLK_LEFT:
+        return bd::Key::Left;
+    case SDLK_RIGHT:
+        return bd::Key::Right;
+    default: 
+        return std::nullopt;
+    }
+}
+
+static std::optional<bd::MouseButton> fromSdlMouseButton(uint8_t button) {
+    switch (button) {
+    case SDL_BUTTON_LEFT:   
+        return bd::MouseButton::Left;
+    case SDL_BUTTON_RIGHT:  
+        return bd::MouseButton::Right;
+    case SDL_BUTTON_MIDDLE: 
+        return bd::MouseButton::Middle;
+    default:                
+        return std::nullopt;
+    }
+}
 
 std::expected<bd::Window, std::string> bd::Window::create(bd::Device& device, const WindowDesc& desc) {
     auto impl = std::make_unique<Impl>();
@@ -53,8 +87,10 @@ bd::Window::Window(std::unique_ptr<Impl> impl) : impl(std::move(impl)) {}
 
 bool bd::Window::pollEvents() {
 
+    impl->keysPressed.fill(false);
     SDL_Event event{ 0 };
     while (SDL_PollEvent(&event)) {
+
         if (event.type == SDL_EVENT_QUIT) {
             impl->shouldClose = true;
         }
@@ -67,6 +103,34 @@ bool bd::Window::pollEvents() {
             impl->width = event.window.data1;
             impl->height = event.window.data2;
             impl->requireSwapchainRecreate = true;
+        }
+        else if (event.type == SDL_EVENT_MOUSE_MOTION) {
+            impl->mousePos = { .x = event.motion.x, .y = event.motion.y };
+        }
+        else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+            if (auto b = fromSdlMouseButton(event.button.button)) {
+                impl->mouseDown[static_cast<size_t>(*b)] = true;
+            }
+        }
+        else if (event.type == SDL_EVENT_MOUSE_BUTTON_UP) {
+            if (auto b = fromSdlMouseButton(event.button.button)) {
+                size_t idx = static_cast<size_t>(*b);
+                impl->mouseDown[idx] = false;
+            }
+        }
+        else if (event.type == SDL_EVENT_KEY_DOWN) {
+            if (auto k = fromSdlKey(event.key.key)) {
+                size_t idx = static_cast<size_t>(*k);
+                if (!event.key.repeat) {
+                    impl->keysPressed[idx] = true;
+                }
+                impl->keysDown[idx] = true;
+            }
+        }
+        else if (event.type == SDL_EVENT_KEY_UP) {
+            if (auto k = fromSdlKey(event.key.key)) {
+                impl->keysDown[static_cast<size_t>(*k)] = false;
+            }
         }
     }
     return !impl->shouldClose;
@@ -129,6 +193,25 @@ void bd::Window::present(Image& image, Filter filter) {
 uint32_t bd::Window::width() const { return impl->width; }
 uint32_t bd::Window::height() const { return impl->height; }
 
+bd::Vec2 bd::Window::mousePos() const { return impl->mousePos; }
+bd::Vec2 bd::Window::mousePosNormalized() const {
+    int w = 0;
+    int h = 0;
+    SDL_GetWindowSize(impl->window, &w, &h);
+    if (w == 0 || h == 0) { return {}; }
+    return {
+        .x = impl->mousePos.x / w,
+        .y = impl->mousePos.y / h 
+    };}
+bool bd::Window::isMouseDown(MouseButton button) const {
+    return impl->mouseDown[static_cast<size_t>(button)];
+}
+bool bd::Window::isKeyDown(Key key) const {
+    return impl->keysDown[static_cast<size_t>(key)];
+}
+bool bd::Window::isKeyPressed(Key key) const {
+    return impl->keysPressed[static_cast<size_t>(key)];
+}
 
 std::expected<void, std::string> bd::Window::Impl::createSurface() {
 

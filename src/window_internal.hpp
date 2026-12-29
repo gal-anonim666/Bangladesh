@@ -1,5 +1,6 @@
 #pragma once
 #include "bangladesh/window.hpp"
+#include "bangladesh/types.hpp"
 #include "device_internal.hpp"
 
 #include <SDL3/SDL_vulkan.h>
@@ -51,6 +52,11 @@ struct bd::Window::Impl {
 
 	VkSemaphore timelineSemaphore = nullptr;
 	std::array<FrameResources, MaxFramesInFlight> frameResources;
+
+	Vec2 mousePos{};
+	std::array<bool, 3> mouseDown{};
+	std::array<bool, static_cast<size_t>(Key::Count)> keysDown{};
+	std::array<bool, static_cast<size_t>(Key::Count)> keysPressed{};
 
 	void submitFrame(
 		const std::function<void(VkCommandBuffer cmd, uint32_t imageIndex)>& recordCommands,

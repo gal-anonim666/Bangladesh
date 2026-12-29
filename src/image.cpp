@@ -82,7 +82,7 @@ void bd::Image::clear(const bd::Color color) {
             &barrier.subresourceRange
         );
 
-        bd::transitionImage(cmd, impl->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+        impl->currentLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
 
         });
 }
