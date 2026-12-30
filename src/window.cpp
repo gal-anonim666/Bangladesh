@@ -79,61 +79,57 @@ std::expected<bd::Window, std::string> bd::Window::create(bd::Device& device, co
         return std::unexpected(res.error());
     }
 
+    impl->windowID = SDL_GetWindowID(impl->window);
+    impl->deviceImpl->windows[impl->windowID] = impl.get();
+
     return Window(std::move(impl));
 }
 
 bd::Window::Window(std::unique_ptr<Impl> impl) : impl(std::move(impl)) {}
 
+bool bd::Window::isOpen() const { return !impl->shouldClose; }
 
-bool bd::Window::pollEvents() {
+void bd::Window::Impl::handleEvent(const SDL_Event& event) {
 
-    impl->keysPressed.fill(false);
-    SDL_Event event{ 0 };
-    while (SDL_PollEvent(&event)) {
-
-        if (event.type == SDL_EVENT_QUIT) {
-            impl->shouldClose = true;
-        }
-        else if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
-            event.window.windowID == SDL_GetWindowID(impl->window)) {
-            impl->shouldClose = true;
-        }
-        else if (event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED &&
-            event.window.windowID == SDL_GetWindowID(impl->window)) {
-            impl->width = event.window.data1;
-            impl->height = event.window.data2;
-            impl->requireSwapchainRecreate = true;
-        }
-        else if (event.type == SDL_EVENT_MOUSE_MOTION) {
-            impl->mousePos = { .x = event.motion.x, .y = event.motion.y };
-        }
-        else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
-            if (auto b = fromSdlMouseButton(event.button.button)) {
-                impl->mouseDown[static_cast<size_t>(*b)] = true;
-            }
-        }
-        else if (event.type == SDL_EVENT_MOUSE_BUTTON_UP) {
-            if (auto b = fromSdlMouseButton(event.button.button)) {
-                size_t idx = static_cast<size_t>(*b);
-                impl->mouseDown[idx] = false;
-            }
-        }
-        else if (event.type == SDL_EVENT_KEY_DOWN) {
-            if (auto k = fromSdlKey(event.key.key)) {
-                size_t idx = static_cast<size_t>(*k);
-                if (!event.key.repeat) {
-                    impl->keysPressed[idx] = true;
-                }
-                impl->keysDown[idx] = true;
-            }
-        }
-        else if (event.type == SDL_EVENT_KEY_UP) {
-            if (auto k = fromSdlKey(event.key.key)) {
-                impl->keysDown[static_cast<size_t>(*k)] = false;
-            }
+    if (event.type == SDL_EVENT_QUIT) {
+        shouldClose = true;
+    }
+    else if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+        shouldClose = true;
+    }
+    else if (event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
+        width = event.window.data1;
+        height = event.window.data2;
+        requireSwapchainRecreate = true;
+    }
+    else if (event.type == SDL_EVENT_MOUSE_MOTION) {
+        mousePos = { .x = event.motion.x, .y = event.motion.y };
+    }
+    else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+        if (auto b = fromSdlMouseButton(event.button.button)) {
+            mouseDown[static_cast<size_t>(*b)] = true;
         }
     }
-    return !impl->shouldClose;
+    else if (event.type == SDL_EVENT_MOUSE_BUTTON_UP) {
+        if (auto b = fromSdlMouseButton(event.button.button)) {
+            size_t idx = static_cast<size_t>(*b);
+            mouseDown[idx] = false;
+        }
+    }
+    else if (event.type == SDL_EVENT_KEY_DOWN) {
+        if (auto k = fromSdlKey(event.key.key)) {
+            size_t idx = static_cast<size_t>(*k);
+            if (!event.key.repeat) {
+                keysPressed[idx] = true;
+            }
+            keysDown[idx] = true;
+        }
+    }
+    else if (event.type == SDL_EVENT_KEY_UP) {
+        if (auto k = fromSdlKey(event.key.key)) {
+            keysDown[static_cast<size_t>(*k)] = false;
+        }
+    }
 }
 
 void bd::Window::clear(const Color& color) {
@@ -589,6 +585,8 @@ void bd::Window::Impl::destroySwapchain()
 bd::Window::Impl::~Impl() {
 
     if (deviceImpl) {
+
+        if (windowID != 0) { deviceImpl->windows.erase(windowID); }
 
         if (deviceImpl->device) {
             vkDeviceWaitIdle(deviceImpl->device);

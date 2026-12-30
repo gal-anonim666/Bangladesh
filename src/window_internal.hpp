@@ -4,6 +4,7 @@
 #include "device_internal.hpp"
 
 #include <SDL3/SDL_vulkan.h>
+#include <SDL3/SDL_events.h>
 
 #include <vector>
 #include <array>
@@ -58,10 +59,14 @@ struct bd::Window::Impl {
 	std::array<bool, static_cast<size_t>(Key::Count)> keysDown{};
 	std::array<bool, static_cast<size_t>(Key::Count)> keysPressed{};
 
+	SDL_WindowID windowID = 0;
+
 	void submitFrame(
 		const std::function<void(VkCommandBuffer cmd, uint32_t imageIndex)>& recordCommands,
 		VkPipelineStageFlags2 waitStage = VK_PIPELINE_STAGE_2_TRANSFER_BIT
 	);
+
+	void handleEvent(const SDL_Event& event);
 
 	void destroySwapchain();
 	~Impl();

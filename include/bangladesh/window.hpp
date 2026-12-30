@@ -22,7 +22,8 @@ namespace bangladesh {
 		static std::expected<Window, std::string> create(bd::Device& device, const WindowDesc& desc = {});
 		~Window();
 
-		bool pollEvents();
+		bool isOpen() const;
+
 		void clear(const Color& color = {});
 		void present(Image& image, Filter filter = Filter::Nearest);
 

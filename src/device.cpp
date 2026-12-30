@@ -4,6 +4,7 @@
 #define VMA_IMPLEMENTATION
 
 #include "device_internal.hpp"
+#include "window_internal.hpp"
 
 #define VK_NO_PROTOTYPES
 #include <Volk/volk.h>
@@ -60,6 +61,34 @@ bd::Device::Device(std::unique_ptr<Impl> impl) : impl(std::move(impl)) {}
 
 std::string bd::Device::gpuName() const { return impl->deviceName; }
 
+bool bd::Device::pollEvents() {
+    for (auto& [id, win] : impl->windows) {
+        win->keysPressed.fill(false);
+    }
+    SDL_Event event = { 0 };
+    while (SDL_PollEvent(&event)) {
+        if (event.type == SDL_EVENT_QUIT) {
+            for (auto& [id, win] : impl->windows) {
+                win->shouldClose = true;
+            }
+            continue;
+        }
+
+        if (SDL_Window* sdlWin = SDL_GetWindowFromEvent(&event)) {
+            SDL_WindowID id = SDL_GetWindowID(sdlWin);
+            if (auto it = impl->windows.find(id); it != impl->windows.end()) {
+                it->second->handleEvent(event); // jedno wywołanie dla właściwego okna
+            }
+        }
+    }
+    bool running = false;
+    for (auto& [id, win] : impl->windows) {
+        if (!win->shouldClose) { running = true; break; }
+    }
+    return running;
+}
+
+
 void bd::Device::Impl::immediateSubmit(const std::function<void(VkCommandBuffer cmd)>& recordCommands) {
 
     vkResetCommandPool(device, immCommandPool, 0);
@@ -94,7 +123,6 @@ void bd::Device::Impl::immediateSubmit(const std::function<void(VkCommandBuffer 
 
     vkResetFences(device, 1, &immFence);
 }
-
 
 std::expected<void, std::string> bd::Device::Impl::createVulkanInstance(bool enableWindowing) {
 

@@ -16,6 +16,8 @@ namespace bangladesh {
 
         std::string gpuName() const;
 
+        bool pollEvents();
+
         //Move-only
         Device(Device&&) noexcept;
         Device& operator=(Device&&) noexcept;

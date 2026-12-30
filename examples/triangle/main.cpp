@@ -34,7 +34,7 @@ int main() {
 
     auto start = std::chrono::steady_clock::now();
 
-    while (window->pollEvents()) {
+    while (device->pollEvents()) {
         uint32_t gx = ((*image).width() + 15) / 16;
         uint32_t gy = ((*image).height() + 15) / 16;
         float time = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();

@@ -58,7 +58,7 @@ int main() {
     State state = DRAW;
     bool imgA = false;
     imageA->clear(bd::Colors::Black);
-    while (window->pollEvents()) {
+    while (device->pollEvents()) {
         switch (state) {
         case STOP:
             if (imgA) {
